@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #F6F7F9;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EDF0F4;
+  --bg-stage: #161B22;
+  --bg-stage-elevated: #1F2630;
+  --ink-primary: #18212D;
+  --ink-muted: #526071;
+  --ink-stage: #E6EDF3;
+  --ink-stage-muted: #9BA7B4;
+  --border-hairline: #D8E0E8;
+  --border-stage: #2D3643;
+  --accent-primary: #1D4E89;
+  --accent-primary-hover: #163E6E;
+  --accent-primary-soft: #E9F0F8;
+  --accent-signal: #A63A50;
+  --accent-signal-soft: #F9ECEF;
+  --accent-verified: #2E6F5E;
+  --accent-verified-soft: #EAF4F1;
+  --font-serif: "Noto Serif SC", "Songti SC", "STSong", "Source Han Serif SC", Georgia, serif;
+  --font-sans: "PingFang SC", "Inter", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-literary {
+  font-family: var(--font-serif);
+}
+
+.font-prompt {
+  font-family: var(--font-mono);
+}
+
+.prose-sheet {
+  font-family: var(--font-serif);
+  font-size: 1.05rem;
+  line-height: 1.9;
+  max-width: 46em;
+  color: var(--ink-primary);
+}
+
+.prose-sheet p {
+  margin-bottom: 1.15em;
+  text-indent: 2em;
+}
+
+.cinema-stage {
+  background-color: var(--bg-stage);
+  color: var(--ink-stage);
+}
+
+.selected-stamp {
+  border-left: 4px solid var(--accent-primary);
+  background-color: var(--accent-primary-soft);
+}
+
+/* Custom hairline scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #C5CFD9;
+  border-radius: 999px;
+}
+
+.cinema-stage ::-webkit-scrollbar-thumb {
+  background: #394454;
+}
+
+/* Accessible focus rings */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* Clean custom range sliders */
+input[type="range"] {
+  accent-color: var(--accent-primary);
+}
