@@ -1,8 +1,15 @@
 import type {
   ActivitySnapshot,
+  AntiSlopReport,
+  CharacterChapterState,
   ClientSettings,
   ComplicationCard,
+  EntityCategory,
+  EntityRefactorPreview,
+  EntityTerm,
   EpistemicFact,
+  ForeshadowingAlert,
+  ForeshadowingItem,
   NarrativeConfig,
   OutputMode,
   PacingIssue,
@@ -13,6 +20,7 @@ import type {
   RebellionProposal,
   ResearchFileMeta,
   SceneCard,
+  StyleSampleAnalysis,
   TheaterTurn,
   TraitSliders,
   WorldlineEdge,
@@ -339,20 +347,171 @@ export const api = {
   expandChapterProse: (
     id: string,
     sceneId: string,
-    payload: { focus: 'environment' | 'objects' | 'psychology' | 'full'; target_words?: number },
+    payload: {
+      focus: 'environment' | 'objects' | 'psychology' | 'full';
+      target_words?: number;
+      as_candidate?: boolean;
+    },
   ) =>
-    request<{ project: ProjectState }>(`/api/projects/${id}/scenes/${sceneId}/deliverables/expand`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ project: ProjectState; as_candidate?: boolean }>(
+      `/api/projects/${id}/scenes/${sceneId}/deliverables/expand`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
   criticsReview: (id: string, sceneId: string) =>
     request<{ project: ProjectState }>(`/api/projects/${id}/scenes/${sceneId}/critics/review`, {
       method: 'POST',
     }),
-  criticsPatch: (id: string, sceneId: string) =>
-    request<{ project: ProjectState }>(`/api/projects/${id}/scenes/${sceneId}/critics/patch`, {
-      method: 'POST',
+  criticsPatch: (id: string, sceneId: string, as_candidate?: boolean) =>
+    request<{ project: ProjectState; as_candidate?: boolean }>(
+      `/api/projects/${id}/scenes/${sceneId}/critics/patch`,
+      {
+        method: 'POST',
+        body: JSON.stringify(as_candidate !== undefined ? { as_candidate } : {}),
+      },
+    ),
+
+  // Manual edit, safe diff lock, selection rewrite & rollback
+  saveManualDeliverable: (
+    id: string,
+    sceneId: string,
+    payload: {
+      novel_prose?: string;
+      screenplay_text?: string;
+      manual_locked?: boolean;
+      summary?: string;
+    },
+  ) =>
+    request<{ project: ProjectState }>(`/api/projects/${id}/scenes/${sceneId}/deliverables/manual`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     }),
-  exportUrl: (id: string, format: 'markdown' | 'json' | 'storyboard_csv') =>
-    `/api/projects/${id}/export?format=${format}`,
+  rewriteSelection: (
+    id: string,
+    sceneId: string,
+    payload: {
+      selected_text: string;
+      mode: 'environment' | 'objects' | 'psychology' | 'anti_slop' | 'custom';
+      instruction?: string;
+    },
+  ) =>
+    request<{ project: ProjectState; rewritten_span: string }>(
+      `/api/projects/${id}/scenes/${sceneId}/deliverables/rewrite-selection`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  resolveCandidate: (id: string, sceneId: string, action: 'accept' | 'reject') =>
+    request<{ project: ProjectState }>(
+      `/api/projects/${id}/scenes/${sceneId}/deliverables/candidate/resolve`,
+      { method: 'POST', body: JSON.stringify({ action }) },
+    ),
+  rollbackRevision: (id: string, sceneId: string, revisionId: string) =>
+    request<{ project: ProjectState }>(
+      `/api/projects/${id}/scenes/${sceneId}/deliverables/rollback/${revisionId}`,
+      { method: 'POST' },
+    ),
+
+  // Continuity Ledger
+  getContinuity: (id: string, current_chapter_order?: number) =>
+    request<{
+      character_states: CharacterChapterState[];
+      foreshadowing: ForeshadowingItem[];
+      foreshadowing_alerts: ForeshadowingAlert[];
+    }>(
+      `/api/projects/${id}/continuity${current_chapter_order ? `?current_chapter_order=${current_chapter_order}` : ''}`,
+    ),
+  saveContinuityStates: (id: string, character_states: CharacterChapterState[]) =>
+    request<{ project: ProjectState; foreshadowing_alerts: ForeshadowingAlert[] }>(
+      `/api/projects/${id}/continuity/states`,
+      { method: 'PUT', body: JSON.stringify({ character_states }) },
+    ),
+  saveContinuityForeshadowing: (id: string, foreshadowing: ForeshadowingItem[]) =>
+    request<{ project: ProjectState; foreshadowing_alerts: ForeshadowingAlert[] }>(
+      `/api/projects/${id}/continuity/foreshadowing`,
+      { method: 'PUT', body: JSON.stringify({ foreshadowing }) },
+    ),
+  extractContinuity: (id: string, sceneId: string) =>
+    request<{
+      project: ProjectState;
+      extracted_states: CharacterChapterState[];
+      foreshadowing_updates: Array<{ id: string; title: string; status: string; payoff_note: string }>;
+      foreshadowing_alerts: ForeshadowingAlert[];
+    }>(`/api/projects/${id}/scenes/${sceneId}/continuity/extract`, { method: 'POST' }),
+
+  // Anti-Slop & Sample Style Imitation
+  analyzeStyleSample: (
+    id: string,
+    payload: { sample_text: string; sample_title?: string; apply_to_profile?: boolean },
+  ) =>
+    request<{ project: ProjectState; analysis: StyleSampleAnalysis }>(
+      `/api/projects/${id}/style/analyze-sample`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  scanAntiSlop: (id: string, sceneId: string) =>
+    request<AntiSlopReport>(`/api/projects/${id}/scenes/${sceneId}/anti-slop/scan`, { method: 'POST' }),
+  cleanAntiSlop: (id: string, sceneId: string, as_candidate = true) =>
+    request<{ project: ProjectState; before_report: AntiSlopReport; after_report: AntiSlopReport }>(
+      `/api/projects/${id}/scenes/${sceneId}/anti-slop/clean`,
+      { method: 'POST', body: JSON.stringify({ as_candidate }) },
+    ),
+
+  // Entity Variable Glossary & Global Refactor
+  listEntities: (id: string) =>
+    request<{ entities: EntityTerm[]; project: ProjectState }>(`/api/projects/${id}/entities`),
+  createEntity: (
+    id: string,
+    payload: {
+      category: EntityCategory;
+      canonical_name: string;
+      aliases?: string[];
+      en_name?: string;
+      visual_anchor_en?: string;
+      voice_profile_id?: string;
+      description?: string;
+    },
+  ) =>
+    request<{ entity: EntityTerm; project: ProjectState }>(`/api/projects/${id}/entities`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateEntity: (
+    id: string,
+    entityId: string,
+    payload: Partial<Pick<EntityTerm, 'category' | 'canonical_name' | 'aliases' | 'en_name' | 'visual_anchor_en' | 'voice_profile_id' | 'description' | 'locked'>>,
+  ) =>
+    request<{ entity: EntityTerm; project: ProjectState }>(
+      `/api/projects/${id}/entities/${entityId}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+  deleteEntity: (id: string, entityId: string) =>
+    request<{ deleted: boolean; project: ProjectState }>(
+      `/api/projects/${id}/entities/${entityId}`,
+      { method: 'DELETE' },
+    ),
+  previewEntityRefactor: (
+    id: string,
+    entityId: string,
+    payload: { new_name: string; new_en_name?: string; alias_map?: Record<string, string>; scopes?: string[] },
+  ) =>
+    request<EntityRefactorPreview>(
+      `/api/projects/${id}/entities/${entityId}/refactor/preview`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  applyEntityRefactor: (
+    id: string,
+    entityId: string,
+    payload: { new_name: string; new_en_name?: string; alias_map?: Record<string, string>; scopes?: string[] },
+  ) =>
+    request<{
+      report: { total_occurrences: number; affected_fields: number; snapshots_created: number };
+      project: ProjectState;
+    }>(`/api/projects/${id}/entities/${entityId}/refactor/apply`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  exportUrl: (
+    id: string,
+    format: 'markdown' | 'json' | 'storyboard_csv' | 'av_handoff',
+    sceneId?: string,
+  ) =>
+    `/api/projects/${id}/export?format=${format}${sceneId ? `&scene_id=${encodeURIComponent(sceneId)}` : ''}`,
 };

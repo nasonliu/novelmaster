@@ -692,3 +692,269 @@ async def test_book_scales_12_styles_multipart_novel_expand_and_worldline_expand
         wexp = (await client.post(f"/api/projects/{pid}/worldline/expand", json={"add_count": 4})).json()
         assert wexp["added_count"] == 4
         assert len(wexp["project"]["scene_cards"]) == 10
+
+
+async def _bootstrap_full_project(client: AsyncClient, title: str = "v2测试企划") -> tuple[str, str]:
+    proj = (await client.post("/api/projects", json={"title": title, "seed_idea": "晚明漕运暗案"})).json()
+    pid = proj["id"]
+    b = (await client.post(f"/api/projects/{pid}/step1/brainstorm", json={"seed_idea": "晚明漕运暗案"})).json()
+    opt_id = b["project"]["logline_options"][0]["id"]
+    await client.post(f"/api/projects/{pid}/step1/select", json={"option_id": opt_id})
+    await client.post(
+        f"/api/projects/{pid}/step2/generate",
+        json={"narrative_config": {"pov_mode": "multi_pov", "timeline_modes": ["dual_strand"], "structure_skeleton": "mckee_three_act", "episode_count": 6}},
+    )
+    await client.post(f"/api/projects/{pid}/step3/generate")
+    await client.post(f"/api/projects/{pid}/step4/generate")
+    s5 = (await client.post(f"/api/projects/{pid}/step5/generate")).json()
+    ch1_id = s5["project"]["scene_cards"][0]["id"]
+    await client.post(
+        f"/api/projects/{pid}/scenes/{ch1_id}/deliverables/generate",
+        json={"modes": ["novel", "screenplay", "comic_drama"]},
+    )
+    return pid, ch1_id
+
+
+@pytest.mark.asyncio
+async def test_entity_glossary_sync_preview_and_global_refactor():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        pid, ch1_id = await _bootstrap_full_project(client, "专名重构测试")
+
+        # Sync entity glossary & inspect auto-registered character
+        ent_res = (await client.get(f"/api/projects/{pid}/entities")).json()
+        entities = ent_res["entities"]
+        char_ent = next(e for e in entities if e["category"] == "character")
+        old_name = char_ent["canonical_name"]
+        old_cid = char_ent["linked_asset_id"]
+        assert old_cid
+
+        # Add custom term + alias collision test
+        await client.post(
+            f"/api/projects/{pid}/entities",
+            json={"category": "term", "canonical_name": "沈砚舟", "aliases": ["老沈"]},
+        )
+
+        # Dry-run preview checking collision warning & zero mutation
+        prev_coll = (
+            await client.post(
+                f"/api/projects/{pid}/entities/{char_ent['id']}/refactor/preview",
+                json={"new_name": "沈砚舟"},
+            )
+        ).json()
+        assert any("冲突" in w for w in prev_coll["warnings"])
+        assert prev_coll["total_occurrences"] > 0
+
+        # Lock chapter to confirm snapshot + warning behavior
+        await client.put(
+            f"/api/projects/{pid}/scenes/{ch1_id}/deliverables/manual",
+            json={"manual_locked": True},
+        )
+        prev = (
+            await client.post(
+                f"/api/projects/{pid}/entities/{char_ent['id']}/refactor/preview",
+                json={"new_name": "顾砚清", "new_en_name": "Gu Yanqing"},
+            )
+        ).json()
+        assert prev["total_occurrences"] > 0
+        assert any("手写保护锁" in w for w in prev["warnings"])
+
+        # Apply global refactor
+        applied = (
+            await client.post(
+                f"/api/projects/{pid}/entities/{char_ent['id']}/refactor/apply",
+                json={"new_name": "顾砚清", "new_en_name": "Gu Yanqing"},
+            )
+        ).json()
+        rep = applied["report"]
+        assert rep["total_occurrences"] > 0
+        assert rep["snapshots_created"] >= 1
+        proj_after = applied["project"]
+
+        # Verify internal IDs untouched while display names refactored globally
+        ch_obj = next(c for c in proj_after["characters"] if c["id"] == old_cid)
+        assert ch_obj["name"] == "顾砚清"
+        deliv = proj_after["deliverables_by_scene"][ch1_id]
+        assert "顾砚清" in deliv["novel_prose"]
+        assert old_name not in deliv["novel_prose"]
+        assert any(r["source"] == "entity_refactor" for r in deliv["revisions"])
+        ent_after = next(e for e in proj_after["entity_glossary"] if e["id"] == char_ent["id"])
+        assert old_name in ent_after["former_names"]
+
+
+@pytest.mark.asyncio
+async def test_continuity_character_states_and_foreshadowing_overdue():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        pid, ch1_id = await _bootstrap_full_project(client, "连续性测试")
+
+        # Extract state snapshots from chapter 1
+        ext = (await client.post(f"/api/projects/{pid}/scenes/{ch1_id}/continuity/extract")).json()
+        assert len(ext["extracted_states"]) >= 1
+        assert len(ext["project"]["character_states"]) >= 1
+
+        # Set a foreshadowing due_chapter = 1 and check chapter 3 flags it overdue
+        fs_list = ext["project"]["foreshadowing"]
+        assert len(fs_list) >= 1
+        fs_list[0]["status"] = "planted"
+        fs_list[0]["due_chapter"] = 1
+        await client.put(f"/api/projects/{pid}/continuity/foreshadowing", json={"foreshadowing": fs_list})
+
+        cont = (await client.get(f"/api/projects/{pid}/continuity?current_chapter_order=3")).json()
+        alert0 = next(a for a in cont["foreshadowing_alerts"] if a["id"] == fs_list[0]["id"])
+        assert alert0["alert_level"] == "overdue"
+
+
+@pytest.mark.asyncio
+async def test_anti_slop_scan_former_name_leak_and_style_sample_imitation():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        pid, ch1_id = await _bootstrap_full_project(client, "去AI味测试")
+
+        # Inject a renamed entity with former_name + AI slop clichés
+        ent_res = (await client.get(f"/api/projects/{pid}/entities")).json()
+        char_ent = next(e for e in ent_res["entities"] if e["category"] == "character")
+        old_name = char_ent["canonical_name"]
+        await client.post(
+            f"/api/projects/{pid}/entities/{char_ent['id']}/refactor/apply",
+            json={"new_name": "陆微明"},
+        )
+        dirty_prose = f"{old_name}推门而入，眼神中闪过一丝寒意，心中五味杂陈，空气仿佛凝固了。"
+        await client.put(
+            f"/api/projects/{pid}/scenes/{ch1_id}/deliverables/manual",
+            json={"novel_prose": dirty_prose},
+        )
+
+        # Scan catches both slop phrases and former-name leak
+        scan = (await client.post(f"/api/projects/{pid}/scenes/{ch1_id}/anti-slop/scan")).json()
+        assert scan["total_hits"] >= 3
+        assert any(lk["old_name"] == old_name for lk in scan["former_name_leaks"])
+
+        # Clean generates diff candidate and removes leaks/slop
+        cleaned = (await client.post(f"/api/projects/{pid}/scenes/{ch1_id}/anti-slop/clean", json={"as_candidate": True})).json()
+        assert cleaned["after_report"]["total_hits"] < scan["total_hits"]
+        assert len(cleaned["after_report"]["former_name_leaks"]) == 0
+        assert cleaned["project"]["deliverables_by_scene"][ch1_id]["pending_candidate_prose"]
+
+        # Sample style imitation reverse-engineers profile + rules
+        sample = "天黑得很早，渡口的灯笼隔着冰雾只剩一团橘黄。老掌柜没有抬头，拿湿布慢吞吞抹过柜台边缘，木纹里渗出淡淡的桐油味。\"这船今晚怕是不开了。\"他把碗盖轻轻压上。"
+        ana = (
+            await client.post(
+                f"/api/projects/{pid}/style/analyze-sample",
+                json={"sample_text": sample, "sample_title": "渡口白描样章", "apply_to_profile": True},
+            )
+        ).json()
+        assert ana["project"]["prose_style_profile"]["imitation_sample_title"] == "渡口白描样章"
+        assert len(ana["project"]["prose_style_profile"]["imitation_rules"]) >= 1
+        assert len(ana["project"]["prose_style_profile"]["preferred_motifs"]) >= 1
+
+
+@pytest.mark.asyncio
+async def test_manual_edit_lock_candidate_diff_selection_rewrite_and_rollback():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        pid, ch1_id = await _bootstrap_full_project(client, "手写锁测试")
+
+        orig_text = "夜雾封住码头，他把那封旧电报折成方块塞进袖袋里。"
+        saved = (
+            await client.put(
+                f"/api/projects/{pid}/scenes/{ch1_id}/deliverables/manual",
+                json={"novel_prose": orig_text, "manual_locked": True, "summary": "作者手写精修版"},
+            )
+        ).json()
+        assert saved["deliverable"]["manual_edited"] is True
+        assert saved["deliverable"]["manual_locked"] is True
+
+        # AI expand honors manual_locked -> writes pending_candidate_prose, original untouched!
+        exp = (
+            await client.post(
+                f"/api/projects/{pid}/scenes/{ch1_id}/deliverables/expand",
+                json={"focus": "environment", "target_words": 2000},
+            )
+        ).json()
+        assert exp["as_candidate"] is True
+        assert exp["deliverable"]["novel_prose"] == orig_text
+        assert exp["deliverable"]["pending_candidate_prose"]
+
+        # Reject candidate
+        rej = (await client.post(f"/api/projects/{pid}/scenes/{ch1_id}/deliverables/candidate/resolve", json={"action": "reject"})).json()
+        assert rej["deliverable"]["pending_candidate_prose"] == ""
+        assert rej["deliverable"]["novel_prose"] == orig_text
+
+        # Selection rewrite produces candidate & accept promotes with snapshot
+        rw = (
+            await client.post(
+                f"/api/projects/{pid}/scenes/{ch1_id}/deliverables/rewrite-selection",
+                json={"selected_text": "他把那封旧电报折成方块塞进袖袋里", "mode": "objects"},
+            )
+        ).json()
+        assert rw["deliverable"]["pending_candidate_prose"] != orig_text
+        acc = (await client.post(f"/api/projects/{pid}/scenes/{ch1_id}/deliverables/candidate/resolve", json={"action": "accept"})).json()
+        assert acc["deliverable"]["novel_prose"] != orig_text
+        revs = acc["deliverable"]["revisions"]
+        assert len(revs) >= 2
+
+        # Rollback restores manual original
+        orig_rev = next(r for r in revs if r["novel_prose"] == orig_text)
+        rb = (await client.post(f"/api/projects/{pid}/scenes/{ch1_id}/deliverables/rollback/{orig_rev['id']}")).json()
+        assert rb["deliverable"]["novel_prose"] == orig_text
+
+
+@pytest.mark.asyncio
+async def test_av_handoff_export_and_mcp_server_tools():
+    from app import mcp_server
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        pid, ch1_id = await _bootstrap_full_project(client, "AV交接与MCP测试")
+
+        # Bind voice profile ID to character entity
+        ents = (await client.get(f"/api/projects/{pid}/entities")).json()["entities"]
+        char_ent = next(e for e in ents if e["category"] == "character")
+        await client.put(
+            f"/api/projects/{pid}/entities/{char_ent['id']}",
+            json={"voice_profile_id": "cosyvoice_shen_01"},
+        )
+
+        # Export av_handoff JSON
+        exp = await client.get(f"/api/projects/{pid}/export?format=av_handoff&scene_id={ch1_id}")
+        assert exp.status_code == 200
+        handoff = exp.json()
+        assert handoff["schema_version"] == "novelmaster.av_handoff.v1"
+        assert len(handoff["entity_registry"]) >= 1
+        assert len(handoff["episodes"]) == 1
+        ep = handoff["episodes"][0]
+        assert len(ep["video_shots"]) >= 1
+        assert "audio_tracks" in ep
+
+        # Directly exercise MCP tools
+        tools = await mcp_server.mcp.list_tools()
+        tool_names = {t.name for t in tools}
+        assert {
+            "list_projects",
+            "get_av_production_package",
+            "upsert_entity",
+            "refactor_entity_name",
+            "get_continuity_ledger",
+            "scan_chapter_anti_slop",
+        }.issubset(tool_names)
+
+        projects_list = json.loads(mcp_server.list_projects())
+        assert any(p["id"] == pid for p in projects_list)
+
+        mcp_handoff = json.loads(mcp_server.get_av_production_package(pid, ch1_id))
+        assert mcp_handoff["schema_version"] == "novelmaster.av_handoff.v1"
+
+        up = json.loads(mcp_server.upsert_entity(pid, canonical_name="青瓷暗符", category="prop"))
+        assert up["action"] == "created"
+        new_eid = up["entity"]["id"]
+
+        dry = json.loads(mcp_server.refactor_entity_name(pid, new_eid, "冰裂暗符", dry_run=True))
+        assert dry["old_name"] == "青瓷暗符"
+        assert dry["new_name"] == "冰裂暗符"
+
+        slop = json.loads(mcp_server.scan_chapter_anti_slop(pid, ch1_id))
+        assert "slop_score" in slop
+
+        cont = json.loads(mcp_server.get_continuity_ledger(pid))
+        assert "foreshadowing_alerts" in cont

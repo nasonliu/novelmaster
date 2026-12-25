@@ -27,13 +27,18 @@
    - **12 种分类文风库**（写实与年代 / 古典与东方 / 现代与深度 / 影视与强节奏）+ **6 维描写与节奏滑块**（环境景深、器物肌理、时代氛围、心理纵深、对话占比、镜头感）；
    - **第 1 章先试写定调**：确认文风与质感满意后再逐章推进，拒绝一口气盲写整本书；
    - **解耦式分段纯文本流式撰写**：绕过 JSON 输出长度截断，单章稳定产出 3000+ 字正文；并提供一键**增厚环境 / 器物 / 时代 / 心理描写**局部扩写。
-8. **一鱼三吃：小说 + 标准剧本 + AI 漫剧全案**：
-   - 全局画风锁、人物定妆概念图 Prompt、人物三视图 / 表情差分表 Prompt（Turnaround Sheet）；
-   - 场景与道具描述及概念图 Prompt；
-   - 3 秒开场钩子、集尾悬念卡点、4 格连贯分镜总览图 Prompt（Grid Sheet）；
-   - 逐镜分镜脚本、首帧 / 尾帧生图 Prompt（确定性自动注入画风锁、场景锚点与人物定妆锚点）、图生视频动态 Prompt（I2V）、台词情绪、SFX 与 BGM；
-   - 支持导出 **Markdown 全案**、**UTF-8 BOM 分镜 CSV** 与 **完整 JSON**，并内置 4 维审稿打分与定向修补。
-9. **全链路实时流式活动条 + 11 家主流模型路由**：
+8. **专有名词「全局变量 / 实体重构」引擎（Rename Symbol）**：
+   - 统一维护人物、地点、器物、术语与势力变量表（含稳定不可变 `entity_id`、别称、曾用名拦截、英文锚点名与 TTS `voice_profile_id`）；
+   - 改名先做 **Dry-Run 影响预检**（重名冲突、单字误伤与手写锁提醒），确认后跨 1～7 步原子同步替换，自动保留版本快照并拦截 AI 回退旧名。
+9. **按章连续性账本 + 去 AI 味红黑榜 + 样章拆书仿写 + 手写 Diff 防覆盖锁**：
+   - 按章提取角色状态快照（位置、伤势、情绪、立场、随身物）与伏笔到期 / 逾期提醒；
+   - 粘贴 1～3 段样章逆向提取文风 DNA 与红黑榜规则，内置套话与旧名残留实时扫描及一键净化候选稿；
+   - 支持手动编辑小说 / 剧本、开启「手写保护锁」、划词局部改写、段落级 Diff 候选稿审阅（采纳 / 放弃）与版本快照回滚。
+10. **一鱼三吃 + 音视频交接包（AV Handoff）+ MCP Server**：
+    - 全局画风锁、人物定妆概念图与三视图 Prompt、场景/道具概念图 Prompt、4 格分镜总览与逐镜首尾帧生图 Prompt（确定性自动注入视觉锚点）及 I2V 图生视频提示词；
+    - 支持导出 **Markdown 全案**、**UTF-8 BOM 分镜 CSV**、**完整 JSON** 与面向下游 TTS / 生图 / 视频 Agent 的 **`av_handoff` JSON**（按稳定 `entity_id` 对齐 `audio_tracks` 与 `video_shots`）；
+    - 内置 `mcp` 2.x **专职文学编辑 MCP Server**（`stdio` 与 `streamable-http`），方便外部音视频工作流 Agent 直接调度。
+11. **全链路实时流式活动条 + 11 家主流模型路由**：
    - 顶部实时活动条展示当前阶段、已耗时、模型思考 / 正文流尾巴，支持一键中止卡住的生成任务。
    - 支持通义千问（Qwen）、DeepSeek、OpenAI、Kimi、智谱 GLM、硅基流动、Gemini、Claude、OpenRouter 与本地 Ollama / 自定义兼容接口，保存 Key 后自动拉取各厂商 `/models` 实时模型列表，同时内置**免 Key 示例演算模式**。
 
@@ -105,14 +110,27 @@ cd frontend && pnpm tsc --noEmit && pnpm build
 - 所有项目数据、考据资料和 API Key 仅保存在本机 `backend/data/` 目录下的 SQLite 数据库中（已被 `.gitignore` 排除，不会随代码提交）。
 - 不填写任何 API Key 时，默认启用内置的**免 Key 示例演算引擎**，可完整体验 7 步交互流程。
 
+### 启动文学编辑 MCP Server（对接外部音视频 / 编程 Agent）
+
+```bash
+# stdio 模式（Claude Code / Cursor / Codex 等客户端直接拉起）
+cd backend && uv run python -m app.mcp_server
+
+# Streamable HTTP 模式（供远程或独立音视频工作流 Agent 调用）
+cd backend && uv run python -m app.mcp_server --transport streamable-http --host 127.0.0.1 --port 8081
+```
+
+MCP Server 提供 4 类只读 Resource（`projects` / `bible` / `entities` / `av-handoff`）与 13 个 Tool（含 `get_av_production_package`、`upsert_entity`、`refactor_entity_name`、`get_continuity_ledger`、`scan_chapter_anti_slop`、`generate_chapter_literary`、`save_manual_chapter_edit`、`review_and_patch_chapter`）。
+
 ## 后续路线图（Roadmap）
 
-- [ ] 按章演化的角色状态时间线快照与到期提醒伏笔账本
-- [ ] 「去 AI 味」红黑榜审校与名家 / 自写样章拆书仿写
-- [ ] 逐段 Diff 审稿修订、局部划词扩写与手写内容防覆盖锁
+- [x] 按章演化的角色状态时间线快照与到期提醒伏笔账本
+- [x] 「去 AI 味」红黑榜审校与名家 / 自写样章拆书仿写
+- [x] 逐段 Diff 审稿修订、划词局部扩写与手写内容防覆盖锁
+- [x] 专有名词变量表与跨全流程全局改名重构（Rename Symbol）
+- [x] 开放为 MCP Server 与 `av_handoff` 音视频交接协议
 - [ ] SQLite FTS5 本地全文检索与可选向量 RAG 长记忆召回
-- [ ] 漫剧分镜 Prompt 直连生图 / I2V 视频 / TTS 配音适配器
-- [ ] 开放为 MCP Server / Agent Skill，支持外部 Agent 编排调用
+- [ ] 站内可选生图 / I2V 视频 / TTS 配音适配器插件
 
 ## License
 

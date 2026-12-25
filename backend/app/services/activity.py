@@ -36,6 +36,10 @@ TASK_LABELS: dict[str, str] = {
     "step7_novel_expand": "深度扩写：丰满环境、器物背景与心理层次",
     "step7_critics": "文学批评院：四维诊断打分",
     "step7_patch": "文学精修：按评审意见定向修改",
+    "step7_continuity_extract": "连续性账本：提取本章人物状态快照与伏笔回收",
+    "step7_style_analyze": "拆书仿写引擎：解析样章文风 DNA 与红黑榜",
+    "step7_selection_rewrite": "局部精修：划词定向改写与 Diff 候选生成",
+    "step7_anti_slop_clean": "去 AI 味净化：清除高频套话与旧名残留",
 }
 
 PHASE_LABELS: dict[str, str] = {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   FileText,
   Clapperboard,
@@ -13,10 +13,29 @@ import {
   Lock,
   Unlock,
   GitBranch,
+  Edit3,
+  BookOpen,
+  ShieldCheck,
+  ShieldAlert,
+  History,
+  RotateCcw,
+  Terminal,
+  AlertTriangle,
+  ScanSearch,
+  Sparkle,
 } from 'lucide-react';
 import { api } from '../../lib/api';
-import type { OutputMode, PresetsResponse, ProjectState, ProseStyleProfile } from '../../types/studio';
+import type {
+  AntiSlopReport,
+  CharacterChapterState,
+  ForeshadowingAlert,
+  OutputMode,
+  PresetsResponse,
+  ProjectState,
+  ProseStyleProfile,
+} from '../../types/studio';
 import { PromptCopyCard } from '../PromptCopyCard';
+import { ProseDiffView } from '../ProseDiffView';
 
 interface Step7Props {
   project: ProjectState;
@@ -59,6 +78,36 @@ export function Step7Deliverables({
   const [styleCategory, setStyleCategory] = useState<string>('全部');
   const [expanding, setExpanding] = useState(false);
   const [styleNoteInput, setStyleNoteInput] = useState('');
+
+  // v2: Sample style imitation & red/black lists
+  const [showSamplePanel, setShowSamplePanel] = useState(false);
+  const [sampleTitle, setSampleTitle] = useState('');
+  const [sampleText, setSampleText] = useState('');
+  const [analyzingSample, setAnalyzingSample] = useState(false);
+  const [bannedInput, setBannedInput] = useState('');
+  const [motifInput, setMotifInput] = useState('');
+
+  // v2: Manual editor, selection rewrite, diff lock & snapshots
+  const [editorMode, setEditorMode] = useState<'read' | 'edit'>('read');
+  const [manualProse, setManualProse] = useState('');
+  const [manualScript, setManualScript] = useState('');
+  const [savingManual, setSavingManual] = useState(false);
+  const [selectedSpan, setSelectedSpan] = useState('');
+  const [rewriteMode, setRewriteMode] = useState<'environment' | 'objects' | 'psychology' | 'anti_slop' | 'custom'>('anti_slop');
+  const [rewriteNote, setRewriteNote] = useState('');
+  const [rewritingSpan, setRewritingSpan] = useState(false);
+  const [resolvingCandidate, setResolvingCandidate] = useState(false);
+  const [showRevisions, setShowRevisions] = useState(false);
+  const proseAreaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // v2: Anti-slop scanner & continuity ledger
+  const [slopReport, setSlopReport] = useState<AntiSlopReport | null>(null);
+  const [scanningSlop, setScanningSlop] = useState(false);
+  const [cleaningSlop, setCleaningSlop] = useState(false);
+  const [continuityAlerts, setContinuityAlerts] = useState<ForeshadowingAlert[]>([]);
+  const [extractingContinuity, setExtractingContinuity] = useState(false);
+  const [showMcpModal, setShowMcpModal] = useState(false);
+  const [copiedMcpKey, setCopiedMcpKey] = useState('');
 
   const chapterTargetWords = project.book_length?.chapter_word_target || 3000;
   const styleCategories = ['全部', '写实与年代', '古典与东方', '现代与深度', '影视与强节奏'];
@@ -116,6 +165,246 @@ export function Step7Deliverables({
   const isChapter1 = activeChapterIdx === 0;
   const deliverable = activeScene ? project.deliverables_by_scene[activeScene.id] : undefined;
   const isStyleLocked = Boolean(project.prose_style_profile?.locked);
+  const isManualLocked = Boolean(deliverable?.manual_locked);
+
+  // Keep styleDraft & manual editor buffers synchronized on project / chapter switches
+  useEffect(() => {
+    const sp = project.prose_style_profile;
+    if (!sp) return;
+    setStyleDraft({
+      preset_id: sp.preset_id || 'era_vernacular',
+      sentence_rhythm: sp.sentence_rhythm ?? 50,
+      sensory_density: sp.sensory_density ?? 70,
+      dialogue_ratio: sp.dialogue_ratio ?? 48,
+      environment_depth: sp.environment_depth ?? 78,
+      object_texture: sp.object_texture ?? 78,
+      era_atmosphere: sp.era_atmosphere ?? 80,
+      psychology_depth: sp.psychology_depth ?? 68,
+      custom_notes: sp.custom_notes || '',
+      locked: Boolean(sp.locked),
+      calibrated_scene_id: sp.calibrated_scene_id || '',
+      style_anchor_excerpt: sp.style_anchor_excerpt || '',
+      banned_phrases: sp.banned_phrases || [],
+      preferred_motifs: sp.preferred_motifs || [],
+      anti_slop_strictness: sp.anti_slop_strictness ?? 75,
+      imitation_summary: sp.imitation_summary || '',
+      imitation_rules: sp.imitation_rules || [],
+      imitation_sample_title: sp.imitation_sample_title || '',
+    });
+  }, [project.id, project.prose_style_profile]);
+
+  useEffect(() => {
+    setManualProse(deliverable?.novel_prose || '');
+    setManualScript(deliverable?.screenplay_text || '');
+    setSelectedSpan('');
+    setSlopReport(null);
+  }, [activeScene?.id, deliverable?.novel_prose, deliverable?.screenplay_text]);
+
+  useEffect(() => {
+    if (!activeScene) return;
+    api
+      .getContinuity(project.id, activeScene.discourse_order)
+      .then((res) => setContinuityAlerts(res.foreshadowing_alerts))
+      .catch(() => {});
+  }, [project.id, activeScene?.id, activeScene?.discourse_order, project.foreshadowing, project.character_states]);
+
+  const handleAnalyzeSample = async () => {
+    if (sampleText.trim().length < 60) {
+      onNotify('请至少粘贴 60 字以上的样章段落', 'err');
+      return;
+    }
+    setAnalyzingSample(true);
+    try {
+      const res = await api.analyzeStyleSample(project.id, {
+        sample_text: sampleText.trim(),
+        sample_title: sampleTitle.trim(),
+        apply_to_profile: true,
+      });
+      onUpdateProject(res.project);
+      setStyleDraft(res.project.prose_style_profile);
+      setShowSamplePanel(false);
+      onNotify('已解析样章文风 DNA、仿写规则与红黑榜');
+    } catch (e) {
+      onNotify((e as Error).message, 'err');
+    } finally {
+      setAnalyzingSample(false);
+    }
+  };
+
+  const addTag = async (kind: 'banned_phrases' | 'preferred_motifs', raw: string) => {
+    const val = raw.trim();
+    if (!val) return;
+    const cur = styleDraft[kind] || [];
+    if (cur.includes(val)) return;
+    const next = { ...styleDraft, [kind]: [...cur, val] };
+    await handleSaveStyle(next);
+    if (kind === 'banned_phrases') setBannedInput('');
+    else setMotifInput('');
+  };
+
+  const removeTag = async (kind: 'banned_phrases' | 'preferred_motifs', val: string) => {
+    const next = {
+      ...styleDraft,
+      [kind]: (styleDraft[kind] || []).filter((x) => x !== val),
+    };
+    await handleSaveStyle(next);
+  };
+
+  const handleSaveManual = async (kind: 'novel' | 'screenplay', lockOverride?: boolean) => {
+    if (!activeScene) return;
+    setSavingManual(true);
+    try {
+      const res = await api.saveManualDeliverable(project.id, activeScene.id, {
+        novel_prose: kind === 'novel' ? manualProse : undefined,
+        screenplay_text: kind === 'screenplay' ? manualScript : undefined,
+        manual_locked: lockOverride,
+        summary: kind === 'novel' ? '作者手动修订小说正文' : '作者手动修订剧本',
+      });
+      onUpdateProject(res.project);
+      onNotify(kind === 'novel' ? '手动修改已保存并留存旧稿快照' : '剧本修订已保存并留存快照');
+    } catch (e) {
+      onNotify((e as Error).message, 'err');
+    } finally {
+      setSavingManual(false);
+    }
+  };
+
+  const handleToggleManualLock = async () => {
+    if (!activeScene || !deliverable) return;
+    try {
+      const nextLock = !isManualLocked;
+      const res = await api.saveManualDeliverable(project.id, activeScene.id, {
+        manual_locked: nextLock,
+      });
+      onUpdateProject(res.project);
+      onNotify(
+        nextLock
+          ? '已开启手写保护锁：AI 扩写与精修将先输出 Diff 候选稿，不直接覆盖原稿'
+          : '已关闭手写保护锁',
+      );
+    } catch (e) {
+      onNotify((e as Error).message, 'err');
+    }
+  };
+
+  const handleCaptureSelection = () => {
+    const el = proseAreaRef.current;
+    if (!el) return;
+    const picked = el.value.slice(el.selectionStart, el.selectionEnd).trim();
+    if (picked) setSelectedSpan(picked);
+  };
+
+  const handleRewriteSelection = async () => {
+    if (!activeScene || !selectedSpan.trim()) {
+      onNotify('请先在编辑框中划选（或粘贴）需要局部改写的文本片段', 'err');
+      return;
+    }
+    setRewritingSpan(true);
+    try {
+      if (manualProse !== (deliverable?.novel_prose || '')) {
+        await api.saveManualDeliverable(project.id, activeScene.id, {
+          novel_prose: manualProse,
+          summary: '局部改写前自动保存手改稿',
+        });
+      }
+      const res = await api.rewriteSelection(project.id, activeScene.id, {
+        selected_text: selectedSpan.trim(),
+        mode: rewriteMode,
+        instruction: rewriteNote.trim(),
+      });
+      onUpdateProject(res.project);
+      onNotify('已生成划词改写 Diff 候选稿，请审阅后决定采纳或放弃');
+    } catch (e) {
+      onNotify((e as Error).message, 'err');
+    } finally {
+      setRewritingSpan(false);
+    }
+  };
+
+  const handleResolveCandidate = async (action: 'accept' | 'reject') => {
+    if (!activeScene) return;
+    setResolvingCandidate(true);
+    try {
+      const res = await api.resolveCandidate(project.id, activeScene.id, action);
+      onUpdateProject(res.project);
+      onNotify(action === 'accept' ? '已采纳候选稿并留存原稿快照' : '已放弃候选稿，保留原稿');
+    } catch (e) {
+      onNotify((e as Error).message, 'err');
+    } finally {
+      setResolvingCandidate(false);
+    }
+  };
+
+  const handleRollback = async (revisionId: string) => {
+    if (!activeScene) return;
+    try {
+      const res = await api.rollbackRevision(project.id, activeScene.id, revisionId);
+      onUpdateProject(res.project);
+      setShowRevisions(false);
+      onNotify('已回滚至所选历史快照');
+    } catch (e) {
+      onNotify((e as Error).message, 'err');
+    }
+  };
+
+  const handleScanSlop = async () => {
+    if (!activeScene) return;
+    setScanningSlop(true);
+    try {
+      const rep = await api.scanAntiSlop(project.id, activeScene.id);
+      setSlopReport(rep);
+      onNotify(`扫描完成：套话命中 ${rep.total_hits} 处，旧名残留 ${rep.former_name_leaks.length} 项`);
+    } catch (e) {
+      onNotify((e as Error).message, 'err');
+    } finally {
+      setScanningSlop(false);
+    }
+  };
+
+  const handleCleanSlop = async () => {
+    if (!activeScene) return;
+    setCleaningSlop(true);
+    try {
+      const res = await api.cleanAntiSlop(project.id, activeScene.id, true);
+      onUpdateProject(res.project);
+      setSlopReport(res.after_report);
+      onNotify('已生成去 AI 味净化候选稿，请在上方 Diff 区对比审阅');
+    } catch (e) {
+      onNotify((e as Error).message, 'err');
+    } finally {
+      setCleaningSlop(false);
+    }
+  };
+
+  const handleExtractContinuity = async () => {
+    if (!activeScene) return;
+    setExtractingContinuity(true);
+    try {
+      const res = await api.extractContinuity(project.id, activeScene.id);
+      onUpdateProject(res.project);
+      setContinuityAlerts(res.foreshadowing_alerts);
+      onNotify(
+        `已提取 ${res.extracted_states.length} 条人物状态快照，更新 ${res.foreshadowing_updates.length} 条伏笔`,
+      );
+    } catch (e) {
+      onNotify((e as Error).message, 'err');
+    } finally {
+      setExtractingContinuity(false);
+    }
+  };
+
+  const copyMcp = async (key: string, text: string) => {
+    await navigator.clipboard.writeText(text).catch(() => {});
+    setCopiedMcpKey(key);
+    setTimeout(() => setCopiedMcpKey(''), 1500);
+  };
+
+  const chapterStates: CharacterChapterState[] = (project.character_states || []).filter(
+    (st) => st.scene_id === activeScene?.id || st.chapter_order === activeScene?.discourse_order,
+  );
+  const urgentAlerts = continuityAlerts.filter(
+    (a) => a.alert_level === 'overdue' || a.alert_level === 'due_now' || a.alert_level === 'upcoming',
+  );
 
   const handleSaveStyle = async (next: ProseStyleProfile) => {
     setStyleDraft(next);
@@ -255,6 +544,19 @@ export function Step7Deliverables({
             >
               <Download className="w-3.5 h-3.5" /> JSON
             </a>
+            <a
+              href={api.exportUrl(project.id, 'av_handoff', activeScene?.id)}
+              className="inline-flex items-center gap-1 text-xs px-2.5 py-2 rounded border border-[var(--accent-verified)] bg-[var(--accent-verified-soft)] text-[var(--accent-verified)] font-medium hover:opacity-90"
+            >
+              <Download className="w-3.5 h-3.5" /> AV 交接包
+            </a>
+            <button
+              type="button"
+              onClick={() => setShowMcpModal(true)}
+              className="inline-flex items-center gap-1 text-xs px-2.5 py-2 rounded border border-[var(--border-hairline)] bg-[var(--bg-stage)] text-white hover:opacity-90 cursor-pointer"
+            >
+              <Terminal className="w-3.5 h-3.5" /> MCP 接入
+            </button>
           </div>
         </div>
       </div>
@@ -368,6 +670,13 @@ export function Step7Deliverables({
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setShowSamplePanel((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded border border-[var(--accent-primary)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)] font-medium cursor-pointer"
+                >
+                  <Sparkle className="w-3.5 h-3.5" /> 样章拆书仿写
+                </button>
                 <button
                   type="button"
                   disabled={generating || expanding || !activeScene}
@@ -538,33 +847,407 @@ export function Step7Deliverables({
                 </div>
               )}
             </div>
+
+            {/* Collapsible Sample Style Imitation Panel */}
+            {showSamplePanel && (
+              <div className="p-3 rounded border border-[var(--accent-primary)] bg-[var(--bg-canvas)] space-y-2.5 text-xs">
+                <div className="font-semibold">粘贴 1～3 段名家或自写样章（逆向提取文风 DNA + 红黑榜规则）</div>
+                <input
+                  value={sampleTitle}
+                  onChange={(e) => setSampleTitle(e.target.value)}
+                  placeholder="样章来源/标题（可选，如：汪曾祺《受戒》节选）"
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                />
+                <textarea
+                  rows={4}
+                  value={sampleText}
+                  onChange={(e) => setSampleText(e.target.value)}
+                  placeholder="粘贴不少于 60 字的代表性段落..."
+                  className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] leading-relaxed"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSamplePanel(false)}
+                    className="px-3 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] cursor-pointer"
+                  >
+                    收起
+                  </button>
+                  <button
+                    type="button"
+                    disabled={analyzingSample}
+                    onClick={handleAnalyzeSample}
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded bg-[var(--accent-primary)] text-white font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    {analyzingSample && <Loader2 className="w-3 h-3 animate-spin" />}
+                    解析并应用文风 DNA
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Imitation summary + Anti-Slop Red/Black List Tag Editors */}
+            <div className="grid md:grid-cols-2 gap-3 pt-2 border-t border-[var(--border-hairline)] text-xs">
+              <div className="space-y-1.5">
+                <div className="font-medium text-[var(--accent-verified)]">红榜技法/意象（鼓励出现）</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(styleDraft.preferred_motifs || []).map((t) => (
+                    <span
+                      key={t}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--accent-verified-soft)] text-[var(--accent-verified)] text-[11px]"
+                    >
+                      {t}
+                      <button type="button" onClick={() => void removeTag('preferred_motifs', t)} className="cursor-pointer opacity-70 hover:opacity-100">×</button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    value={motifInput}
+                    onChange={(e) => setMotifInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && void addTag('preferred_motifs', motifInput)}
+                    placeholder="添加鼓励技法（回车添加）"
+                    className="flex-1 px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void addTag('preferred_motifs', motifInput)}
+                    className="px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] cursor-pointer text-[11px]"
+                  >
+                    添加
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="font-medium text-[var(--accent-signal)]">黑名单套话（生成与扫描自动拦截）</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(styleDraft.banned_phrases || []).map((t) => (
+                    <span
+                      key={t}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--accent-signal-soft)] text-[var(--accent-signal)] text-[11px]"
+                    >
+                      {t}
+                      <button type="button" onClick={() => void removeTag('banned_phrases', t)} className="cursor-pointer opacity-70 hover:opacity-100">×</button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    value={bannedInput}
+                    onChange={(e) => setBannedInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && void addTag('banned_phrases', bannedInput)}
+                    placeholder="添加禁用套话（回车添加）"
+                    className="flex-1 px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void addTag('banned_phrases', bannedInput)}
+                    className="px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] cursor-pointer text-[11px]"
+                  >
+                    添加
+                  </button>
+                </div>
+              </div>
+            </div>
+            {styleDraft.imitation_summary && (
+              <div className="text-[11px] text-[var(--ink-muted)] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded px-3 py-2">
+                <strong className="text-[var(--ink-primary)]">仿写 DNA：</strong>{styleDraft.imitation_summary}
+              </div>
+            )}
           </div>
 
+          {/* Pending Candidate Diff Review Panel */}
+          {deliverable?.pending_candidate_prose && (
+            <ProseDiffView
+              label={deliverable.pending_candidate_label || 'AI 候选修改稿'}
+              originalProse={deliverable.novel_prose}
+              candidateProse={deliverable.pending_candidate_prose}
+              busy={resolvingCandidate}
+              onAccept={() => void handleResolveCandidate('accept')}
+              onReject={() => void handleResolveCandidate('reject')}
+            />
+          )}
+
           <div className="grid lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-8 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-md p-8">
+          <div className="lg:col-span-8 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-md p-6">
             {!deliverable?.novel_prose ? (
               <div className="text-center py-12 text-sm text-[var(--ink-muted)]">
-                点击「一键生成全部成品」，执笔叙事者将按当前聚焦视角与冰山细节把剧场脱壳转译为小说正文。
+                点击「按目标字数生成/重写本章」或「生成本章三态成品」，执笔叙事者将按当前聚焦视角与冰山细节生成小说正文。
               </div>
             ) : (
-              <div>
-                <div className="flex items-center justify-between mb-6 pb-3 border-b border-[var(--border-hairline)]">
-                  <h2 className="font-literary text-xl font-bold">{activeScene?.title}</h2>
-                  <span className="text-xs text-[var(--ink-muted)]">{deliverable.novel_word_count} 字</span>
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline)] flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="font-literary text-xl font-bold">{activeScene?.title}</h2>
+                    <span className="text-xs text-[var(--ink-muted)]">{deliverable.novel_word_count} 字</span>
+                    {deliverable.manual_edited && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]">
+                        已人工修订
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleManualLock()}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border cursor-pointer ${
+                        isManualLocked
+                          ? 'bg-[var(--accent-verified-soft)] border-[var(--accent-verified)] text-[var(--accent-verified)] font-medium'
+                          : 'border-[var(--border-hairline)] text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      {isManualLocked ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
+                      {isManualLocked ? '手写保护已开启' : '开启手写保护'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditorMode(editorMode === 'read' ? 'edit' : 'read')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border cursor-pointer ${
+                        editorMode === 'edit'
+                          ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-white font-medium'
+                          : 'border-[var(--border-hairline)] text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      {editorMode === 'edit' ? <BookOpen className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
+                      {editorMode === 'edit' ? '返回阅读排版' : '手动编辑 / 划词改写'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRevisions((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--border-hairline)] text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    >
+                      <History className="w-3.5 h-3.5" /> 快照 ({deliverable.revisions?.length || 0})
+                    </button>
+                  </div>
                 </div>
-                <div className="prose-sheet">
-                  {deliverable.novel_prose
-                    .split(/\n{2,}/)
-                    .filter(Boolean)
-                    .map((para, i) => (
-                      <p key={i}>{para}</p>
-                    ))}
-                </div>
+
+                {showRevisions && (
+                  <div className="p-3 rounded bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2 text-xs max-h-52 overflow-y-auto">
+                    {!(deliverable.revisions && deliverable.revisions.length) ? (
+                      <div className="text-[var(--ink-muted)]">暂无历史快照；手动修改、AI 改稿或专名全局重构时会自动归档。</div>
+                    ) : (
+                      deliverable.revisions.map((rev) => (
+                        <div key={rev.id} className="flex items-center justify-between gap-2 p-2 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                          <div className="min-w-0">
+                            <div className="font-medium truncate">{rev.summary}</div>
+                            <div className="text-[10px] text-[var(--ink-muted)]">
+                              {rev.source} · {rev.word_count} 字 · {rev.created_at}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRollback(rev.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--accent-primary)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)] shrink-0 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" /> 回滚
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {editorMode === 'edit' ? (
+                  <div className="space-y-3">
+                    <textarea
+                      ref={proseAreaRef}
+                      rows={18}
+                      value={manualProse}
+                      onChange={(e) => setManualProse(e.target.value)}
+                      onMouseUp={handleCaptureSelection}
+                      onKeyUp={handleCaptureSelection}
+                      className="w-full p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] font-literary text-sm leading-loose focus:outline-none focus:border-[var(--accent-primary)]"
+                    />
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] text-[var(--ink-muted)]">
+                        提示：选中一段文字后，可直接用下方工具条做局部 AI 改写（生成 Diff 候选稿，不直接覆盖原稿）。
+                      </span>
+                      <button
+                        type="button"
+                        disabled={savingManual}
+                        onClick={() => void handleSaveManual('novel')}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        {savingManual && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        保存手动修改（自动留快照）
+                      </button>
+                    </div>
+
+                    {/* Selection-based local rewrite toolbar */}
+                    <div className="p-3 rounded border border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] space-y-2 text-xs">
+                      <div className="font-semibold text-[var(--accent-primary)]">
+                        划词局部改写（输出 Diff 候选稿）
+                      </div>
+                      <input
+                        value={selectedSpan}
+                        onChange={(e) => setSelectedSpan(e.target.value)}
+                        placeholder="在上方编辑器划选文字会自动填入此处，也可手动粘贴片段"
+                        className="w-full px-2.5 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                      />
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {[
+                          { id: 'environment' as const, label: '补环境' },
+                          { id: 'objects' as const, label: '挖器物' },
+                          { id: 'psychology' as const, label: '拉潜台词' },
+                          { id: 'anti_slop' as const, label: '去 AI 味' },
+                          { id: 'custom' as const, label: '自定义' },
+                        ].map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setRewriteMode(m.id)}
+                            className={`px-2 py-0.5 rounded border cursor-pointer ${
+                              rewriteMode === m.id
+                                ? 'bg-[var(--accent-primary)] border-[var(--accent-primary)] text-white'
+                                : 'bg-[var(--bg-surface)] border-[var(--border-hairline)]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                        <input
+                          value={rewriteNote}
+                          onChange={(e) => setRewriteNote(e.target.value)}
+                          placeholder="补充改写要求（可选）"
+                          className="flex-1 min-w-[160px] px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                        />
+                        <button
+                          type="button"
+                          disabled={rewritingSpan || !selectedSpan.trim()}
+                          onClick={() => void handleRewriteSelection()}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded bg-[var(--bg-stage)] text-white font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          {rewritingSpan && <Loader2 className="w-3 h-3 animate-spin" />}
+                          局部改写生成 Diff
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="prose-sheet">
+                    {deliverable.novel_prose
+                      .split(/\n{2,}/)
+                      .filter(Boolean)
+                      .map((para, i) => (
+                        <p key={i}>{para}</p>
+                      ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           <aside className="lg:col-span-4 space-y-3">
+            {/* Anti-Slop & Former-Name Leak Scanner Card */}
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-md p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold flex items-center gap-1.5">
+                  <ScanSearch className="w-4 h-4 text-[var(--accent-primary)]" /> 去 AI 味与旧名扫描
+                </h3>
+                <button
+                  type="button"
+                  disabled={scanningSlop || !deliverable?.novel_prose}
+                  onClick={() => void handleScanSlop()}
+                  className="px-2.5 py-1 rounded border border-[var(--accent-primary)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)] cursor-pointer disabled:opacity-50"
+                >
+                  {scanningSlop ? '扫描中...' : '实时扫描'}
+                </button>
+              </div>
+              {slopReport && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--ink-muted)]">
+                      套话命中 <strong>{slopReport.total_hits}</strong> 处 · 旧名残留{' '}
+                      <strong className={slopReport.former_name_leaks.length > 0 ? 'text-[var(--accent-signal)]' : ''}>
+                        {slopReport.former_name_leaks.length}
+                      </strong>{' '}
+                      项
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-semibold ${
+                        slopReport.slop_score <= 15
+                          ? 'bg-[var(--accent-verified-soft)] text-[var(--accent-verified)]'
+                          : 'bg-[var(--accent-signal-soft)] text-[var(--accent-signal)]'
+                      }`}
+                    >
+                      AI味指数 {slopReport.slop_score}
+                    </span>
+                  </div>
+                  {slopReport.former_name_leaks.map((lk) => (
+                    <div key={lk.old_name} className="p-2 rounded bg-[var(--accent-signal-soft)] text-[var(--accent-signal)] text-[11px]">
+                      ⚠ 发现已弃用旧名「{lk.old_name}」（×{lk.count}），应改为「{lk.canonical_name}」
+                    </div>
+                  ))}
+                  {slopReport.hits.slice(0, 6).map((h) => (
+                    <div key={h.phrase} className="p-1.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px]">
+                      <span className="font-medium text-[var(--accent-signal)]">{h.phrase}</span>
+                      <span className="text-[var(--ink-muted)]">（×{h.count} · {h.category}）</span>
+                    </div>
+                  ))}
+                  {(slopReport.total_hits > 0 || slopReport.former_name_leaks.length > 0) && (
+                    <button
+                      type="button"
+                      disabled={cleaningSlop}
+                      onClick={() => void handleCleanSlop()}
+                      className="w-full py-1.5 rounded bg-[var(--accent-primary)] hover:bg-[var(--accent-primary-hover)] text-white font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      {cleaningSlop ? '净化中...' : '一键净化生成 Diff 候选稿'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Continuity Ledger & Foreshadowing Alerts Card */}
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-md p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">连续性状态 & 伏笔提醒</h3>
+                <button
+                  type="button"
+                  disabled={extractingContinuity || !deliverable?.novel_prose}
+                  onClick={() => void handleExtractContinuity()}
+                  className="px-2.5 py-1 rounded border border-[var(--accent-verified)] text-[var(--accent-verified)] hover:bg-[var(--accent-verified-soft)] cursor-pointer disabled:opacity-50"
+                >
+                  {extractingContinuity ? '提取中...' : '从正文提取快照'}
+                </button>
+              </div>
+              {urgentAlerts.length > 0 && (
+                <div className="space-y-1.5">
+                  {urgentAlerts.map((a) => (
+                    <div
+                      key={a.id}
+                      className={`p-2 rounded text-[11px] flex items-start gap-1.5 ${
+                        a.alert_level === 'overdue'
+                          ? 'bg-[var(--accent-signal-soft)] text-[var(--accent-signal)]'
+                          : 'bg-[#FBF3E4] text-[#7A5412]'
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>{a.alert_level === 'overdue' ? '已逾期' : a.alert_level === 'due_now' ? '本章到期' : '下章到期'}</strong>
+                        「{a.title}」（埋设第 {a.plant_chapter} → 预计第 {a.effective_due_chapter} 章）
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {chapterStates.length === 0 ? (
+                <div className="text-[11px] text-[var(--ink-muted)]">
+                  尚未提取本章角色状态快照，点击右上角按钮即可入账（同步至左侧真相账本「状态」栏）。
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {chapterStates.map((st) => (
+                    <div key={st.id} className="p-2 rounded bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] space-y-0.5">
+                      <div className="font-semibold">{st.character_name} · {st.location || '主场景'}</div>
+                      <div className="text-[var(--ink-muted)]">{st.physical_status} / {st.emotional_state}</div>
+                      {st.stance_changes && <div className="text-[var(--accent-primary)]">立场：{st.stance_changes}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-md p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold">文学批评评审团</h3>
@@ -623,30 +1306,45 @@ export function Step7Deliverables({
         </div>
       )}
 
-      {/* Tab 2: Screenplay */}
+      {/* Tab 2: Screenplay (readable & editable) */}
       {tab === 'screenplay' && (
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-md p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
-            <h2 className="text-sm font-semibold">标准影视 / 漫剧剧本格式</h2>
-            {deliverable?.screenplay_text && (
-              <button
-                type="button"
-                onClick={() => copyPlain(deliverable.screenplay_text)}
-                className="inline-flex items-center gap-1 text-xs px-3 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-              >
-                {copiedScript ? <Check className="w-3.5 h-3.5 text-[var(--accent-verified)]" /> : <Copy className="w-3.5 h-3.5" />}
-                {copiedScript ? '已复制剧本' : '复制剧本全文'}
-              </button>
+          <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3 gap-2 flex-wrap">
+            <h2 className="text-sm font-semibold">标准影视 / 漫剧剧本格式（支持直接手动修订）</h2>
+            {deliverable?.screenplay_text !== undefined && deliverable?.novel_prose !== undefined && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingManual || !deliverable}
+                  onClick={() => void handleSaveManual('screenplay')}
+                  className="inline-flex items-center gap-1 text-xs px-3 py-1 rounded bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] cursor-pointer disabled:opacity-50"
+                >
+                  保存剧本修改
+                </button>
+                {deliverable?.screenplay_text && (
+                  <button
+                    type="button"
+                    onClick={() => copyPlain(manualScript || deliverable.screenplay_text)}
+                    className="inline-flex items-center gap-1 text-xs px-3 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    {copiedScript ? <Check className="w-3.5 h-3.5 text-[var(--accent-verified)]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedScript ? '已复制剧本' : '复制剧本全文'}
+                  </button>
+                )}
+              </div>
             )}
           </div>
           {!deliverable?.screenplay_text ? (
             <div className="text-center py-12 text-sm text-[var(--ink-muted)]">
-              尚未生成本场剧本，请点击上方「一键生成全部成品」。
+              尚未生成本场剧本，请点击上方「生成本章三态成品」。
             </div>
           ) : (
-            <pre className="font-literary text-sm leading-loose whitespace-pre-wrap text-[var(--ink-primary)] max-w-3xl">
-              {deliverable.screenplay_text}
-            </pre>
+            <textarea
+              rows={20}
+              value={manualScript}
+              onChange={(e) => setManualScript(e.target.value)}
+              className="w-full p-4 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] font-literary text-sm leading-loose text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-primary)]"
+            />
           )}
         </div>
       )}
@@ -832,6 +1530,56 @@ export function Step7Deliverables({
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {/* MCP Server Handoff Modal */}
+      {showMcpModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg overflow-hidden shadow-xl text-xs">
+            <div className="px-5 py-3.5 bg-[var(--bg-stage)] text-white flex items-center justify-between">
+              <div className="font-semibold flex items-center gap-2">
+                <Terminal className="w-4 h-4" /> NovelMaster 文学编辑 MCP Server 接入说明
+              </div>
+              <button type="button" onClick={() => setShowMcpModal(false)} className="cursor-pointer opacity-80 hover:opacity-100">
+                关闭
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-[var(--ink-muted)] leading-relaxed">
+                把 NovelMaster 专注为「文学编辑 + 专名变量库 + 连续性账本」，通过 MCP 把稳定 <code>entity_id</code>、配音音色与分镜提示词交给外部音频 / 视频 Agent 工作流：
+              </p>
+              {[
+                {
+                  key: 'stdio',
+                  title: 'stdio 模式（Claude Code / Cursor / Codex 等客户端直接拉起）',
+                  cmd: 'cd /Volumes/新加卷/novelmaster/backend && uv run python -m app.mcp_server',
+                },
+                {
+                  key: 'http',
+                  title: 'Streamable HTTP 模式（供独立音视频 Agent / n8n / LangGraph 调用）',
+                  cmd: 'cd /Volumes/新加卷/novelmaster/backend && uv run python -m app.mcp_server --transport streamable-http --host 127.0.0.1 --port 8081',
+                },
+              ].map((item) => (
+                <div key={item.key} className="space-y-1">
+                  <div className="font-medium">{item.title}</div>
+                  <div className="flex items-center gap-2 p-2.5 rounded bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
+                    <code className="flex-1 break-all font-mono text-[11px]">{item.cmd}</code>
+                    <button
+                      type="button"
+                      onClick={() => void copyMcp(item.key, item.cmd)}
+                      className="px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] cursor-pointer shrink-0"
+                    >
+                      {copiedMcpKey === item.key ? '已复制' : '复制'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <div className="p-3 rounded bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] leading-relaxed">
+                核心工具：<code>get_av_production_package</code>（输出 <code>audio_tracks</code> / <code>video_shots</code>）、<code>refactor_entity_name</code>、<code>upsert_entity</code>、<code>get_continuity_ledger</code>、<code>scan_chapter_anti_slop</code>、<code>generate_chapter_literary</code>、<code>save_manual_chapter_edit</code>、<code>review_and_patch_chapter</code>。
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

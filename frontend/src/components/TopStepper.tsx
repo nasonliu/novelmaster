@@ -1,4 +1,4 @@
-import { FolderPlus, Settings, PanelLeftOpen, PanelLeftClose } from 'lucide-react';
+import { FolderPlus, Settings, PanelLeftOpen, PanelLeftClose, Variable } from 'lucide-react';
 import type { ClientSettings, ProjectSummary, ProviderPreset } from '../types/studio';
 
 const STEP_LABELS = [
@@ -20,6 +20,7 @@ interface TopStepperProps {
   onCreateProject: () => void;
   onStepChange: (step: number) => void;
   onOpenSettings: () => void;
+  onOpenEntities: () => void;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
   settings: ClientSettings | null;
@@ -35,6 +36,7 @@ export function TopStepper({
   onCreateProject,
   onStepChange,
   onOpenSettings,
+  onOpenEntities,
   drawerOpen,
   onToggleDrawer,
   settings,
@@ -93,19 +95,29 @@ export function TopStepper({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0"
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              isDemo ? 'bg-[var(--accent-verified)]' : 'bg-[var(--accent-primary)]'
-            }`}
-          />
-          <span className="text-[var(--ink-primary)] font-medium">当前模型：{engineLabel}</span>
-          <Settings className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenEntities}
+            className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded border border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)] hover:opacity-90 font-medium cursor-pointer shrink-0"
+          >
+            <Variable className="w-3.5 h-3.5" />
+            专名变量
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isDemo ? 'bg-[var(--accent-verified)]' : 'bg-[var(--accent-primary)]'
+              }`}
+            />
+            <span className="text-[var(--ink-primary)] font-medium">当前模型：{engineLabel}</span>
+            <Settings className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+          </button>
+        </div>
       </div>
 
       <nav className="px-4 py-2 flex items-center gap-1.5 overflow-x-auto bg-[var(--bg-canvas)]">

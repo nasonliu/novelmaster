@@ -9,6 +9,7 @@ import type {
 } from './types/studio';
 import { TopStepper } from './components/TopStepper';
 import { CanonDrawer } from './components/CanonDrawer';
+import { EntityGlossaryModal } from './components/EntityGlossaryModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LiveActivityBar } from './components/LiveActivityBar';
 import { Step1Brainstorm } from './components/steps/Step1Brainstorm';
@@ -29,6 +30,7 @@ export function App() {
   const [selectedSceneId, setSelectedSceneId] = useState<string>('');
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [entitiesOpen, setEntitiesOpen] = useState<boolean>(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: 'ok' | 'err' } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -228,6 +230,7 @@ export function App() {
         onCreateProject={handleCreateProject}
         onStepChange={setViewStep}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenEntities={() => setEntitiesOpen(true)}
         drawerOpen={drawerOpen}
         onToggleDrawer={() => setDrawerOpen((v) => !v)}
         settings={settings}
@@ -235,7 +238,14 @@ export function App() {
       />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {drawerOpen && <CanonDrawer project={activeProject} />}
+        {drawerOpen && (
+          <CanonDrawer
+            project={activeProject}
+            onUpdateProject={handleUpdateProject}
+            onOpenEntities={() => setEntitiesOpen(true)}
+            onNotify={notify}
+          />
+        )}
 
         <main className="flex-1 overflow-y-auto">
           <LiveActivityBar
@@ -341,6 +351,14 @@ export function App() {
           )}
         </main>
       </div>
+
+      <EntityGlossaryModal
+        open={entitiesOpen}
+        project={activeProject}
+        onClose={() => setEntitiesOpen(false)}
+        onUpdateProject={handleUpdateProject}
+        onNotify={notify}
+      />
 
       <SettingsModal
         open={settingsOpen}

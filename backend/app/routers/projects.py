@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 from urllib.parse import quote
@@ -20,6 +21,7 @@ from app.models.schemas import (
     VisualStyleLock,
 )
 from app.services.activity import activity_tracker
+from app.services.av_handoff import compile_av_production_package
 from app.services.exporter import export_json, export_markdown, export_storyboard_csv
 from app.theory.presets import get_visual_style
 
@@ -128,7 +130,8 @@ async def cancel_project_activity(project_id: str) -> dict[str, Any]:
 @router.get("/{project_id}/export")
 async def export_project(
     project_id: str,
-    format: str = Query(default="markdown", pattern="^(markdown|json|storyboard_csv)$"),
+    format: str = Query(default="markdown", pattern="^(markdown|json|storyboard_csv|av_handoff)$"),
+    scene_id: str | None = Query(default=None),
 ) -> Response:
     proj = get_project_or_404(project_id)
     safe_title = quote(proj.title or "novelmaster")
@@ -146,6 +149,14 @@ async def export_project(
             content=content,
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f"attachment; filename*=UTF-8''{safe_title}_storyboard.csv"},
+        )
+    if format == "av_handoff":
+        payload = compile_av_production_package(proj, scene_id=scene_id)
+        content = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+        return Response(
+            content=content,
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{safe_title}_av_handoff.json"},
         )
     content = export_json(proj).encode("utf-8")
     return Response(

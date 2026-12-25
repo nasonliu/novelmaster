@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { BookOpen, Eye, Users, Bookmark } from 'lucide-react';
-import type { EpistemicStatus, ProjectState } from '../types/studio';
+import { BookOpen, Eye, Users, Bookmark, History, Variable } from 'lucide-react';
+import { api } from '../lib/api';
+import type { EpistemicStatus, ForeshadowingItem, ProjectState } from '../types/studio';
 
 const STATUS_BADGE: Record<EpistemicStatus, { label: string; cls: string }> = {
   known: { label: '确知', cls: 'bg-[var(--accent-verified-soft)] text-[var(--accent-verified)]' },
@@ -9,23 +10,73 @@ const STATUS_BADGE: Record<EpistemicStatus, { label: string; cls: string }> = {
   unknown: { label: '未知', cls: 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]' },
 };
 
-export function CanonDrawer({ project }: { project: ProjectState }) {
-  const [tab, setTab] = useState<'world' | 'chars' | 'fs' | 'epi'>('world');
+const FS_CYCLE: ForeshadowingItem['status'][] = ['planted', 'reinforced', 'paid_off'];
+
+interface CanonDrawerProps {
+  project: ProjectState;
+  onUpdateProject?: (p: ProjectState) => void;
+  onOpenEntities?: () => void;
+  onNotify?: (msg: string, tone?: 'ok' | 'err') => void;
+}
+
+export function CanonDrawer({
+  project,
+  onUpdateProject,
+  onOpenEntities,
+  onNotify,
+}: CanonDrawerProps) {
+  const [tab, setTab] = useState<'world' | 'chars' | 'fs' | 'state' | 'epi'>('world');
+
+  const sceneOrderMap = new Map(
+    project.scene_cards.map((s) => [s.id, s.discourse_order]),
+  );
+
+  const cycleForeshadow = async (fsId: string) => {
+    const nextList = project.foreshadowing.map((fs) => {
+      if (fs.id !== fsId) return fs;
+      const idx = FS_CYCLE.indexOf(fs.status === 'overdue' ? 'reinforced' : fs.status);
+      const next = FS_CYCLE[(idx + 1) % FS_CYCLE.length];
+      return { ...fs, status: next };
+    });
+    try {
+      const res = await api.saveContinuityForeshadowing(project.id, nextList);
+      onUpdateProject?.(res.project);
+      onNotify?.('已更新伏笔状态');
+    } catch (e) {
+      onNotify?.((e as Error).message, 'err');
+    }
+  };
+
+  const sortedStates = [...(project.character_states || [])].sort(
+    (a, b) => a.chapter_order - b.chapter_order,
+  );
 
   return (
-    <aside className="w-72 shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-col h-full overflow-hidden">
-      <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
-        <div className="text-xs font-semibold text-[var(--ink-primary)]">设定真相账本（Canon）</div>
-        <div className="text-[11px] text-[var(--ink-muted)] mt-0.5 truncate">
-          画风锁：{project.visual_style_lock.name} / 保真度 {project.realism_dial}/5
+    <aside className="w-76 shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-col h-full overflow-hidden">
+      <div className="px-3 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-[var(--ink-primary)]">设定真相账本（Canon）</div>
+          <div className="text-[11px] text-[var(--ink-muted)] mt-0.5 truncate">
+            画风锁：{project.visual_style_lock.name} / 保真度 {project.realism_dial}/5
+          </div>
         </div>
+        {onOpenEntities && (
+          <button
+            type="button"
+            onClick={onOpenEntities}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--accent-primary)] text-[var(--accent-primary)] bg-[var(--bg-surface)] hover:bg-[var(--accent-primary-soft)] text-[10px] font-medium cursor-pointer shrink-0"
+          >
+            <Variable className="w-3 h-3" /> 变量表
+          </button>
+        )}
       </div>
 
-      <div className="grid grid-cols-4 border-b border-[var(--border-hairline)] text-[11px]">
+      <div className="grid grid-cols-5 border-b border-[var(--border-hairline)] text-[10px]">
         {[
           { id: 'world' as const, label: '考据', icon: BookOpen },
           { id: 'chars' as const, label: '锚点', icon: Users },
           { id: 'fs' as const, label: '伏笔', icon: Bookmark },
+          { id: 'state' as const, label: '状态', icon: History },
           { id: 'epi' as const, label: '认知', icon: Eye },
         ].map((item) => {
           const Icon = item.icon;
@@ -109,23 +160,72 @@ export function CanonDrawer({ project }: { project: ProjectState }) {
                 完成第 5 步后，草蛇灰线与契诃夫之枪回收状态会在此实时追踪。
               </p>
             )}
-            {project.foreshadowing.map((fs) => (
-              <div key={fs.id} className="border border-[var(--border-hairline)] rounded p-2.5 bg-[var(--bg-canvas)]">
+            {project.foreshadowing.map((fs) => {
+              const plantCh = sceneOrderMap.get(fs.plant_scene_id) || 1;
+              const dueCh =
+                fs.due_chapter && fs.due_chapter > 0
+                  ? fs.due_chapter
+                  : sceneOrderMap.get(fs.payoff_scene_id) || plantCh + 3;
+              return (
+                <div key={fs.id} className="border border-[var(--border-hairline)] rounded p-2.5 bg-[var(--bg-canvas)] space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--ink-primary)]">{fs.title}</span>
+                    <button
+                      type="button"
+                      title="点击切换伏笔状态"
+                      onClick={() => void cycleForeshadow(fs.id)}
+                      className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 cursor-pointer ${
+                        fs.status === 'paid_off'
+                          ? 'bg-[var(--accent-verified-soft)] text-[var(--accent-verified)]'
+                          : fs.status === 'overdue'
+                            ? 'bg-[var(--accent-signal-soft)] text-[var(--accent-signal)] font-semibold'
+                            : 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
+                      }`}
+                    >
+                      {fs.status === 'paid_off'
+                        ? '已回收'
+                        : fs.status === 'reinforced'
+                          ? '已强化'
+                          : fs.status === 'overdue'
+                            ? '逾期⚠'
+                            : '已埋设'}
+                    </button>
+                  </div>
+                  <div className="text-[10px] text-[var(--ink-muted)]">
+                    第 {plantCh} 章埋设 → 预计第 {dueCh} 章到期
+                  </div>
+                  <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">{fs.detail_note}</p>
+                  {fs.payoff_note && (
+                    <p className="text-[10px] text-[var(--accent-verified)]">{fs.payoff_note}</p>
+                  )}
+                </div>
+              );
+            })}
+          </>
+        )}
+
+        {tab === 'state' && (
+          <>
+            {sortedStates.length === 0 && (
+              <p className="text-[var(--ink-muted)] leading-relaxed">
+                在第 7 步点击「从正文提取状态快照」，此处将按章记录每位角色的位置、伤势、情绪、立场与随身物品，防长篇吃书。
+              </p>
+            )}
+            {sortedStates.map((st) => (
+              <div key={st.id} className="border border-[var(--border-hairline)] rounded p-2.5 bg-[var(--bg-canvas)] space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[var(--ink-primary)]">{fs.title}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
-                      fs.status === 'paid_off'
-                        ? 'bg-[var(--accent-verified-soft)] text-[var(--accent-verified)]'
-                        : fs.status === 'overdue'
-                          ? 'bg-[var(--accent-signal-soft)] text-[var(--accent-signal)]'
-                          : 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
-                    }`}
-                  >
-                    {fs.status === 'paid_off' ? '已回收' : fs.status === 'reinforced' ? '已强化' : fs.status === 'overdue' ? '逾期' : '已埋设'}
+                  <span className="font-semibold text-[var(--ink-primary)]">{st.character_name}</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]">
+                    第 {st.chapter_order} 章
                   </span>
                 </div>
-                <p className="text-[11px] text-[var(--ink-muted)] mt-1 leading-relaxed">{fs.detail_note}</p>
+                {st.location && <div className="text-[11px] text-[var(--ink-muted)]">方位：{st.location}</div>}
+                {st.physical_status && <div className="text-[11px] text-[var(--ink-muted)]">状态：{st.physical_status}</div>}
+                {st.emotional_state && <div className="text-[11px] text-[var(--ink-muted)]">心境：{st.emotional_state}</div>}
+                {st.stance_changes && <div className="text-[11px] text-[var(--accent-primary)]">立场：{st.stance_changes}</div>}
+                {st.inventory && st.inventory.length > 0 && (
+                  <div className="text-[10px] text-[var(--ink-muted)]">随身：{st.inventory.join('、')}</div>
+                )}
               </div>
             ))}
           </>

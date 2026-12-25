@@ -18,6 +18,9 @@ from app.models.schemas import (
     StoryboardShot,
     TheaterTake,
 )
+from app.services.anti_slop import DEFAULT_AI_SLOP_PHRASES
+from app.services.continuity import build_continuity_prompt_block
+from app.services.entities import archive_deliverable_snapshot, format_glossary_prompt_block
 from app.theory.presets import get_prose_style, get_school
 
 
@@ -140,6 +143,32 @@ def _build_style_and_description_block(
             "【已锁定第一章文风 DNA 参考范本（请延续其语感、节奏与描写颗粒度，禁止照抄剧情）】\n"
             f"{sp.style_anchor_excerpt}"
         )
+
+    # Anti-Slop red/black lists & sample imitation DNA
+    if sp.imitation_summary or sp.imitation_rules:
+        im_lines = [f"【样章拆书仿写规则{(' · ' + sp.imitation_sample_title) if sp.imitation_sample_title else ''}】"]
+        if sp.imitation_summary:
+            im_lines.append(sp.imitation_summary)
+        for r in sp.imitation_rules[:5]:
+            im_lines.append(f"- {r}")
+        blocks.append("\n".join(im_lines))
+
+    if sp.preferred_motifs:
+        blocks.append("【红榜鼓励技法/意象】" + "、".join(sp.preferred_motifs[:12]))
+
+    banned = list(dict.fromkeys([p for p, _ in DEFAULT_AI_SLOP_PHRASES[:18]] + list(sp.banned_phrases or [])))
+    if banned and sp.anti_slop_strictness > 0:
+        blocks.append(f"【去 AI 味黑名单（严格度 {sp.anti_slop_strictness}/100，严禁出现以下套话）】" + "、".join(banned[:28]))
+
+    # Proper-Noun Variable Glossary (global consistency + forbidden former names)
+    glossary_block = format_glossary_prompt_block(project)
+    if glossary_block:
+        blocks.append(glossary_block)
+
+    # Continuity Ledger (incoming character chapter states + due/overdue foreshadowing)
+    continuity_block = build_continuity_prompt_block(project, scene)
+    if continuity_block:
+        blocks.append(continuity_block)
 
     # Grounded World/Scene/Prop/Dossier context for rich authentic descriptions
     env_assets = []
@@ -398,6 +427,65 @@ async def expand_novel_chapter_prose(
     return _strip_meta_headings(text), bool(meta["used_demo"])
 
 
+async def rewrite_selection_prose(
+    project: ProjectState,
+    scene: SceneCard,
+    full_prose: str,
+    selected_text: str,
+    mode: str = "custom",
+    instruction: str = "",
+    router: LLMRouter | None = None,
+) -> tuple[str, str, bool]:
+    """Rewrite only a selected span inside full_prose and return (rewritten_span, candidate_full_prose, used_demo)."""
+    active_router = router or LLMRouter()
+    target = (selected_text or "").strip()
+    if not target:
+        raise ValueError("请先选中需要局部改写的文本片段。")
+    if target not in full_prose:
+        raise ValueError("所选片段在当前正文中未找到，请先保存最新手动修改后重试。")
+
+    mode_map = {
+        "environment": "强化环境空间、光影色温、气候与声音纵深",
+        "objects": "深挖器物材质磨损、行业工序与时代背景肌理",
+        "psychology": "深化聚焦人物内心折返、动作停顿与潜台词暗流",
+        "anti_slop": "彻底清除 AI 套话与翻译腔，改为克制精准的具象白描",
+        "custom": instruction.strip() or "润色节奏与文气，增强画面感",
+    }
+    goal = mode_map.get(mode, mode_map["custom"])
+    if instruction.strip() and mode != "custom":
+        goal = f"{goal}；补充要求：{instruction.strip()}"
+
+    glossary_block = format_glossary_prompt_block(project)
+    idx = full_prose.find(target)
+    ctx_before = full_prose[max(0, idx - 220): idx]
+    ctx_after = full_prose[idx + len(target): min(len(full_prose), idx + len(target) + 220)]
+
+    system_prompt = (
+        "你是顶级小说精修编辑。你只能改写用户【选中片段】，严禁输出上下文、引号包裹或任何解释，"
+        "确保无缝嵌回前后文并严格使用本书现用专有名词。"
+    )
+    user_prompt = (
+        f"章节：{scene.title}\n"
+        f"改写目标：{goal}\n"
+        f"{glossary_block}\n\n"
+        f"【上文语境（仅参考，勿重复输出）】\n{ctx_before}\n\n"
+        f"【待改写选中片段（仅输出改写后的此段）】\n{target}\n\n"
+        f"【下文语境（仅参考，勿重复输出）】\n{ctx_after}\n\n"
+        "请直接输出改写后的片段纯文本："
+    )
+    text, meta = await active_router.call_text(
+        role="writer",
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        task_name="step7_selection_rewrite",
+        demo_context={"selected_text": target, "mode": mode, "instruction": instruction},
+        max_tokens=max(1024, int(len(target) * 3.0)),
+    )
+    span = _strip_meta_headings(text) or target
+    candidate_full = full_prose.replace(target, span, 1)
+    return span, candidate_full, bool(meta["used_demo"])
+
+
 async def generate_scene_deliverables(
     project: ProjectState,
     scene: SceneCard,
@@ -421,6 +509,8 @@ async def generate_scene_deliverables(
     ) = _prepare_scene_context(project, scene, take)
 
     existing = project.deliverables_by_scene.get(scene.id)
+    if existing and "novel" in requested_modes and existing.novel_prose:
+        archive_deliverable_snapshot(existing, "ai_generate", "AI 重新生成本章前自动快照")
     used_demo = False
 
     # 1. Pure-text multi-part streaming novel generation (decoupled from JSON!)
@@ -516,4 +606,7 @@ shots（数组，每项含 shot_number, duration_sec, shot_size, camera_angle, c
         shots=shots,
         critics=existing.critics if (existing and "novel" not in requested_modes) else [],
         used_demo=used_demo,
+        manual_edited=existing.manual_edited if (existing and "novel" not in requested_modes) else False,
+        manual_locked=existing.manual_locked if existing else False,
+        revisions=list(existing.revisions) if existing else [],
     )

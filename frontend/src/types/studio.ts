@@ -64,6 +64,131 @@ export interface ProseStyleProfile {
   locked: boolean;
   calibrated_scene_id: string;
   style_anchor_excerpt: string;
+  banned_phrases?: string[];
+  preferred_motifs?: string[];
+  anti_slop_strictness?: number;
+  imitation_summary?: string;
+  imitation_rules?: string[];
+  imitation_sample_title?: string;
+}
+
+export type EntityCategory = 'character' | 'location' | 'prop' | 'term' | 'faction';
+
+export interface EntityTerm {
+  id: string;
+  category: EntityCategory;
+  canonical_name: string;
+  aliases: string[];
+  former_names: string[];
+  en_name: string;
+  visual_anchor_en: string;
+  voice_profile_id: string;
+  description: string;
+  linked_asset_id: string;
+  locked: boolean;
+}
+
+export interface EntityRefactorSample {
+  path: string;
+  before: string;
+  after: string;
+  count: number;
+}
+
+export interface EntityRefactorScopeBucket {
+  scope: string;
+  label: string;
+  count: number;
+  fields: number;
+  samples: EntityRefactorSample[];
+}
+
+export interface EntityRefactorPreview {
+  entity_id: string;
+  old_name: string;
+  new_name: string;
+  old_en_name: string;
+  new_en_name: string;
+  total_occurrences: number;
+  affected_fields: number;
+  by_scope: EntityRefactorScopeBucket[];
+  warnings: string[];
+}
+
+export interface CharacterChapterState {
+  id: string;
+  scene_id: string;
+  chapter_order: number;
+  character_id: string;
+  character_name: string;
+  location: string;
+  physical_status: string;
+  emotional_state: string;
+  stance_changes: string;
+  inventory: string[];
+  note: string;
+}
+
+export interface ForeshadowingAlert {
+  id: string;
+  title: string;
+  status: 'planted' | 'reinforced' | 'paid_off' | 'overdue';
+  plant_chapter: number;
+  effective_due_chapter: number;
+  active_chapter: number;
+  alert_level: 'paid_off' | 'overdue' | 'due_now' | 'upcoming' | 'ok';
+  detail_note: string;
+  payoff_note: string;
+}
+
+export interface RevisionSnapshot {
+  id: string;
+  created_at: string;
+  source: string;
+  summary: string;
+  novel_prose: string;
+  screenplay_text: string;
+  word_count: number;
+}
+
+export interface AntiSlopHit {
+  phrase: string;
+  category: string;
+  count: number;
+  samples: string[];
+}
+
+export interface FormerNameLeak {
+  entity_id: string;
+  old_name: string;
+  canonical_name: string;
+  count: number;
+  samples: string[];
+}
+
+export interface AntiSlopReport {
+  scene_id?: string;
+  total_hits: number;
+  slop_score: number;
+  hits: AntiSlopHit[];
+  former_name_leaks: FormerNameLeak[];
+}
+
+export interface StyleSampleAnalysis {
+  preset_id?: string;
+  sentence_rhythm?: number;
+  sensory_density?: number;
+  dialogue_ratio?: number;
+  environment_depth?: number;
+  object_texture?: number;
+  era_atmosphere?: number;
+  psychology_depth?: number;
+  imitation_summary?: string;
+  imitation_rules?: string[];
+  preferred_motifs?: string[];
+  banned_phrases?: string[];
+  style_anchor_excerpt?: string;
+  imitation_sample_title?: string;
 }
 
 export interface WorldlineEdge {
@@ -287,6 +412,8 @@ export interface ForeshadowingItem {
   plant_scene_id: string;
   reinforce_scene_ids: string[];
   payoff_scene_id: string;
+  due_chapter?: number;
+  payoff_note?: string;
   status: 'planted' | 'reinforced' | 'paid_off' | 'overdue';
   detail_note: string;
 }
@@ -419,6 +546,11 @@ export interface SceneDeliverable {
   shots: StoryboardShot[];
   critics: CriticScore[];
   used_demo: boolean;
+  manual_edited?: boolean;
+  manual_locked?: boolean;
+  pending_candidate_prose?: string;
+  pending_candidate_label?: string;
+  revisions?: RevisionSnapshot[];
 }
 
 export interface ProjectSummary {
@@ -457,6 +589,8 @@ export interface ProjectState {
   epistemic_facts: EpistemicFact[];
   scene_cards: SceneCard[];
   worldline_edges: WorldlineEdge[];
+  character_states?: CharacterChapterState[];
+  entity_glossary?: EntityTerm[];
   takes_by_scene: Record<string, TheaterTake[]>;
   active_take_by_scene: Record<string, string>;
   deliverables_by_scene: Record<string, SceneDeliverable>;

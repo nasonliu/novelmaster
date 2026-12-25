@@ -49,6 +49,10 @@ def run_demo_task(task_name: str, ctx: dict[str, Any]) -> Any:
         "step7_novel_expand": _step7_novel_expand,
         "step7_critics": _step7_critics,
         "step7_patch": _step7_patch,
+        "step7_continuity_extract": _step7_continuity_extract,
+        "step7_style_analyze": _step7_style_analyze,
+        "step7_selection_rewrite": _step7_selection_rewrite,
+        "step7_anti_slop_clean": _step7_anti_slop_clean,
     }
     fn = handlers.get(task_name)
     if not fn:
@@ -1556,3 +1560,127 @@ def _step7_novel_expand(ctx: dict[str, Any]) -> str:
         f"\n\n（示例引擎已完成「{focus_note}」深度扩写；接入真实模型后会融合全部考据卷宗重写扩充。）"
     )
     return base + extra
+
+
+def _step7_continuity_extract(ctx: dict[str, Any]) -> dict[str, Any]:
+    scene = ctx.get("scene") or {}
+    chars = ctx.get("characters") or []
+    foreshadowing = ctx.get("foreshadowing") or []
+    order = int(scene.get("discourse_order", 1))
+    scene_id = str(scene.get("id", ""))
+    states = []
+    for c in chars[:3]:
+        states.append(
+            {
+                "scene_id": scene_id,
+                "chapter_order": order,
+                "character_id": c.get("id", ""),
+                "character_name": c.get("name", ""),
+                "location": scene.get("title", "本章主场景"),
+                "physical_status": "状态完好，袖口带微霜与炭灰",
+                "emotional_state": "克制警觉，试探未歇",
+                "stance_changes": "对同行者防备加重",
+                "inventory": ["关键底单" if c == chars[0] else "旧印泥盒"],
+                "note": f"自第 {order} 章「{scene.get('title', '')}」自动提取的状态快照。",
+            }
+        )
+    fs_updates = []
+    for fs in foreshadowing:
+        if fs.get("status") != "paid_off":
+            payoff_sid = fs.get("payoff_scene_id", "")
+            if payoff_sid and payoff_sid == scene_id:
+                fs_updates.append({"id": fs.get("id"), "status": "paid_off", "payoff_note": f"第 {order} 章完成回收呼应。"})
+            elif fs.get("plant_scene_id") != scene_id:
+                fs_updates.append({"id": fs.get("id"), "status": "reinforced", "payoff_note": f"第 {order} 章再度点出相关线索。"})
+            break
+    return {"character_states": states, "foreshadowing_updates": fs_updates}
+
+
+def _step7_style_analyze(ctx: dict[str, Any]) -> dict[str, Any]:
+    sample = (ctx.get("sample_text") or "").strip()
+    title = (ctx.get("sample_title") or "用户样章").strip()
+    metrics = ctx.get("metrics") or {}
+    avg_len = float(metrics.get("avg_sentence_len", 22))
+    dial_ratio = int(metrics.get("dialogue_ratio_pct", 35))
+    rhythm = max(15, min(90, int(avg_len * 2.2)))
+    return {
+        "preset_id": "era_vernacular" if dial_ratio >= 28 else "iceberg_literary",
+        "sentence_rhythm": rhythm,
+        "sensory_density": 78,
+        "dialogue_ratio": max(15, min(85, dial_ratio)),
+        "environment_depth": 82,
+        "object_texture": 80,
+        "era_atmosphere": 76,
+        "psychology_depth": 70,
+        "imitation_summary": f"已解析《{title}》语感：句均约 {avg_len:.1f} 字，对白占比约 {dial_ratio}%，重感官白描与动作留白。",
+        "imitation_rules": [
+            "开篇先落环境光线、声响与器物温度，再推入人物对话。",
+            "情绪变化优先通过手部小动作与停顿显现，避免直白心理总结。",
+            "保持长短句交错，关键转折处用短句冷切收束。",
+        ],
+        "preferred_motifs": ["冷暖光影对冲", "器物磨损细节", "半句话潜台词"],
+        "banned_phrases": ["心中五味杂陈", "眼神中闪过一丝", "空气仿佛凝固了"],
+        "style_anchor_excerpt": sample[:260],
+    }
+
+
+def _step7_selection_rewrite(ctx: dict[str, Any]) -> str:
+    selected = (ctx.get("selected_text") or "").strip()
+    mode = (ctx.get("mode") or "custom").strip()
+    instruction = (ctx.get("instruction") or "").strip()
+    if not selected:
+        return selected
+    if mode == "environment":
+        return f"湿冷的空气贴着木棂与砖缝渗进来，灯影在桌面晃出细碎的波纹。{selected}"
+    if mode == "objects":
+        return f"{selected}——那件旧物边缘磨出的暗包浆在昏灯下泛着温润而陈旧的光，带着常年摩挲留下的微凉触感。"
+    if mode == "psychology":
+        return f"他指节在袖口里悄然蜷紧，面上却稳着声色未动。{selected}，那一瞬的停顿替他说尽了没敢吐口的半句。"
+    if mode == "anti_slop":
+        cleaned = selected
+        for bad, good in (
+            ("心中五味杂陈", "喉头像是堵了团湿棉"),
+            ("空气仿佛凝固了", "屋里静得只剩炉炭炸出一声轻响"),
+            ("眼神中闪过一丝", "眼底掠过极淡的一点"),
+            ("嘴角勾起一抹", "嘴角微不可察地扯了扯"),
+        ):
+            cleaned = cleaned.replace(bad, good)
+        return cleaned if cleaned != selected else f"{cleaned}（已做去套话白描精修）"
+    suffix = f"（依指令「{instruction}」微调）" if instruction else ""
+    return f"{selected}{suffix}"
+
+
+def _step7_anti_slop_clean(ctx: dict[str, Any]) -> str:
+    prose = ctx.get("novel_prose") or ""
+    replacements = {
+        "心中五味杂陈": "喉间微微发紧，一时竟没接上话",
+        "五味杂陈": "说不清的闷涩",
+        "眼神中闪过一丝": "眼底掠过一点极淡的",
+        "闪过一丝": "掠过一抹极淡的",
+        "空气仿佛凝固了": "屋里骤然安静下来，只剩灯花爆了一声轻响",
+        "嘴角勾起一抹": "嘴角极轻地扯了一瞬",
+        "仿佛在诉说着": "无声地摊开着",
+        "不由自主地": "几乎没过脑子便",
+        "深深地吸了一口气": "把气息压到胸口最深处",
+        "倒吸一口凉气": "后颈发紧地屏住了呼吸",
+        "某种意义上": "",
+        "值得注意的是": "",
+        "总的来说": "",
+        "与此同时": "几乎同一刻",
+        "时间仿佛静止了": "那几息被拉得格外漫长",
+        "内心掀起了惊涛骇浪": "指尖在桌沿下死死抵住了木纹",
+        "声音低沉而富有磁性": "嗓音压得很低，带着哑意",
+        "冷笑一声": "从鼻腔里极轻地哼了一声",
+        "微微一愣": "手指顿了半拍",
+        "缓缓开口": "隔了两息才开口",
+    }
+    cleaned = prose
+    for bad, good in replacements.items():
+        if bad in cleaned:
+            cleaned = cleaned.replace(bad, good)
+    for leak in ctx.get("former_name_leaks") or []:
+        old_n = leak.get("old_name")
+        new_n = leak.get("canonical_name")
+        if old_n and new_n and old_n in cleaned:
+            cleaned = cleaned.replace(old_n, new_n)
+    return cleaned

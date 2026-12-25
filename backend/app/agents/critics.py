@@ -6,6 +6,7 @@ import json
 
 from app.llm.router import LLMRouter
 from app.models.schemas import CriticScore, ProjectState, SceneCard
+from app.services.anti_slop import scan_ai_slop
 
 
 async def review_scene_prose(
@@ -17,16 +18,23 @@ async def review_scene_prose(
     active_router = router or LLMRouter()
     dossiers = [d for d in project.research_dossiers if d.id in scene.attached_dossier_ids]
     guards = [g for d in dossiers for g in d.anachronism_guards]
+    slop_report = scan_ai_slop(
+        novel_prose,
+        extra_banned=project.prose_style_profile.banned_phrases,
+        entity_glossary=project.entity_glossary,
+    )
 
     system_prompt = (
         "你是严苛的「文学批评评审团」，由四位专家组成：\n"
         "1. 结构与节奏评委（麦基价值电荷、鸿沟与留白）；\n"
         "2. 人物与 OOC 评委（巴赫金复调、语言指纹、聚焦是否越界）；\n"
-        "3. 考据与红线评委（时代禁忌、是否掉书袋）；\n"
-        "4. 修辞与去 AI 味评委（删除翻译腔、陈词滥调、凑字数形容词）。"
+        "3. 考据与红线评委（时代禁忌、是否掉书袋、专名旧名残留检查）；\n"
+        "4. 修辞与去 AI 味评委（结合程序预扫描命中的套话红黑榜严格扣分并逐条给出改法）。"
     )
     user_prompt = f"""场景目标：{scene.value_axis}（{scene.value_start} → {scene.value_end}）
 时代红线：{json.dumps(guards, ensure_ascii=False)}
+去 AI 味程序预扫描（得分越高套话越重={slop_report['slop_score']}/100）：{json.dumps(slop_report['hits'], ensure_ascii=False)}
+旧专名残留（严禁出现）：{json.dumps(slop_report['former_name_leaks'], ensure_ascii=False)}
 待审小说正文：
 {novel_prose}
 

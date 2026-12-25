@@ -72,6 +72,7 @@ EpistemicStatus = Literal["unknown", "suspected", "believed_false", "known"]
 ForeshadowStatus = Literal["planted", "reinforced", "paid_off", "overdue"]
 SceneTier = Literal["S", "A", "B"]
 Polarity = Literal["+", "-"]
+EntityCategory = Literal["character", "location", "prop", "term", "faction"]
 
 
 class VisualStyleLock(BaseModel):
@@ -365,6 +366,8 @@ class ForeshadowingItem(BaseModel):
     plant_scene_id: str = ""
     reinforce_scene_ids: list[str] = Field(default_factory=list)
     payoff_scene_id: str = ""
+    due_chapter: int = 0
+    payoff_note: str = ""
     status: ForeshadowStatus = "planted"
     detail_note: str = ""
 
@@ -373,6 +376,77 @@ class ForeshadowingItem(BaseModel):
     def _validate_status(cls, v: Any) -> str:
         s = str(v or "").strip().lower()
         return s if s in ("planted", "reinforced", "paid_off", "overdue") else "planted"
+
+
+class CharacterChapterState(BaseModel):
+    id: str = Field(default_factory=lambda: f"st_{uuid.uuid4().hex[:6]}")
+    scene_id: str = ""
+    chapter_order: int = 1
+    character_id: str = ""
+    character_name: str = ""
+    location: str = ""
+    physical_status: str = ""
+    emotional_state: str = ""
+    stance_changes: str = ""
+    inventory: list[str] = Field(default_factory=list)
+    note: str = ""
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _default_state_id(cls, v: Any) -> str:
+        s = str(v or "").strip()
+        return s or f"st_{uuid.uuid4().hex[:6]}"
+
+
+class EntityTerm(BaseModel):
+    id: str = Field(default_factory=lambda: f"ent_{uuid.uuid4().hex[:6]}")
+    category: EntityCategory = "term"
+    canonical_name: str
+    aliases: list[str] = Field(default_factory=list)
+    former_names: list[str] = Field(default_factory=list)
+    en_name: str = ""
+    visual_anchor_en: str = ""
+    voice_profile_id: str = ""
+    description: str = ""
+    linked_asset_id: str = ""
+    locked: bool = True
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _default_entity_id(cls, v: Any) -> str:
+        s = str(v or "").strip()
+        return s or f"ent_{uuid.uuid4().hex[:6]}"
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _validate_category(cls, v: Any) -> str:
+        s = str(v or "").strip().lower()
+        return s if s in ("character", "location", "prop", "term", "faction") else "term"
+
+
+class RevisionSnapshot(BaseModel):
+    id: str = Field(default_factory=lambda: f"rev_{uuid.uuid4().hex[:6]}")
+    created_at: str = ""
+    source: Literal[
+        "manual_edit",
+        "ai_generate",
+        "ai_expand",
+        "ai_patch",
+        "ai_selection_rewrite",
+        "anti_slop_clean",
+        "entity_refactor",
+        "rollback",
+    ] = "manual_edit"
+    summary: str = ""
+    novel_prose: str = ""
+    screenplay_text: str = ""
+    word_count: int = 0
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _default_rev_id(cls, v: Any) -> str:
+        s = str(v or "").strip()
+        return s or f"rev_{uuid.uuid4().hex[:6]}"
 
 
 class EpistemicFact(BaseModel):
@@ -599,6 +673,11 @@ class SceneDeliverable(BaseModel):
     shots: list[StoryboardShot] = Field(default_factory=list)
     critics: list[CriticScore] = Field(default_factory=list)
     used_demo: bool = False
+    manual_edited: bool = False
+    manual_locked: bool = False
+    pending_candidate_prose: str = ""
+    pending_candidate_label: str = ""
+    revisions: list[RevisionSnapshot] = Field(default_factory=list)
 
 
 class WorldlineEdge(BaseModel):
@@ -636,6 +715,12 @@ class ProseStyleProfile(BaseModel):
     locked: bool = False
     calibrated_scene_id: str = ""
     style_anchor_excerpt: str = ""
+    banned_phrases: list[str] = Field(default_factory=list)
+    preferred_motifs: list[str] = Field(default_factory=list)
+    anti_slop_strictness: int = Field(default=75, ge=0, le=100)
+    imitation_summary: str = ""
+    imitation_rules: list[str] = Field(default_factory=list)
+    imitation_sample_title: str = ""
 
 
 class ProjectState(BaseModel):
@@ -671,6 +756,8 @@ class ProjectState(BaseModel):
     epistemic_facts: list[EpistemicFact] = Field(default_factory=list)
     scene_cards: list[SceneCard] = Field(default_factory=list)
     worldline_edges: list[WorldlineEdge] = Field(default_factory=list)
+    character_states: list[CharacterChapterState] = Field(default_factory=list)
+    entity_glossary: list[EntityTerm] = Field(default_factory=list)
 
     # Step 6
     takes_by_scene: dict[str, list[TheaterTake]] = Field(default_factory=dict)
